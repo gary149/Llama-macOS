@@ -228,21 +228,76 @@ enum UserSettings {
 
   // MARK: - Extra Server Arguments
 
-  /// Extra `llama serve` CLI arguments -- an unadvertised escape hatch for
-  /// server flags the app doesn't expose (e.g. a CORS proxy flag, `--api-key`,
-  /// KV-cache quantization). Set via defaults; there's deliberately no UI yet:
+  /// Extra `llama serve` CLI arguments, as the raw string the user typed --
+  /// an escape hatch for server flags the app doesn't expose (e.g. a CORS
+  /// proxy flag, `--api-key`, KV-cache quantization). Editable from Settings
+  /// ("Custom flags") or via defaults:
   ///   `defaults write app.llama.Llama extraServerArgs -string "--api-key secret"`
   ///   `defaults delete app.llama.Llama extraServerArgs` → none
-  /// Tokenized by splitting on whitespace, so `--flag value` works naturally;
-  /// no shell is involved in launching the server, so there's no quoting layer
-  /// -- each token is passed verbatim as its own argv element. Takes effect on
-  /// the next server start (no change notification for external defaults
-  /// writes). Security note: this must never become settable from a deeplink
-  /// or any other externally-triggerable path, or a webpage could inject
-  /// server arguments via the URL scheme.
+  /// The empty string means "none" (the key is removed). The setter posts the
+  /// settings-change notification so the server restarts with the new flags
+  /// immediately; external defaults writes take effect on the next start.
+  /// Security note: this must never become settable from a deeplink or any
+  /// other externally-triggerable path, or a webpage could inject server
+  /// arguments via the URL scheme.
+  static var extraServerArgs: String {
+    get {
+      defaults.string(forKey: Keys.extraServerArgs) ?? ""
+    }
+    set {
+      let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard trimmed != extraServerArgs else { return }
+      if trimmed.isEmpty {
+        defaults.removeObject(forKey: Keys.extraServerArgs)
+      } else {
+        defaults.set(trimmed, forKey: Keys.extraServerArgs)
+      }
+      NotificationCenter.default.post(name: .LBUserSettingsDidChange, object: nil)
+    }
+  }
+
+  /// `extraServerArgs` tokenized into argv elements. Whitespace separates; a
+  /// quote groups only when it *begins a token* (start of string or after
+  /// whitespace) and has a matching close, so `--api-key "my secret"` is two
+  /// tokens -- important because no shell is involved in launching the
+  /// server, so this is the only quoting layer there is. Anywhere else a
+  /// quote is literal: the apostrophe in `--api-key bob's` and the JSON
+  /// quotes in `--chat-template-kwargs {"a":1}` pass through verbatim,
+  /// exactly as they did under the old whitespace-only splitter -- values
+  /// that predate quoting keep working. Each token is passed verbatim as its
+  /// own argv element.
   static var extraServerArgList: [String] {
-    guard let raw = defaults.string(forKey: Keys.extraServerArgs) else { return [] }
-    return raw.split(whereSeparator: \.isWhitespace).map(String.init)
+    let raw = extraServerArgs
+    var tokens: [String] = []
+    var current = ""
+    var inToken = false
+    var i = raw.startIndex
+    while i < raw.endIndex {
+      let char = raw[i]
+      if !inToken, char == "'" || char == "\"",
+        let close = raw[raw.index(after: i)...].firstIndex(of: char)
+      {
+        // A quoted span opening a token: append its contents (even if empty
+        // -- `--x ""` passes an empty argv element) and resume past the
+        // close; anything up to the next whitespace continues the token.
+        current += raw[raw.index(after: i)..<close]
+        inToken = true
+        i = raw.index(after: close)
+        continue
+      }
+      if char.isWhitespace {
+        if inToken { tokens.append(current) }
+        current = ""
+        inToken = false
+      } else {
+        // Ordinary character -- including any mid-token or unmatched quote.
+        current.append(char)
+        inToken = true
+      }
+      i = raw.index(after: i)
+    }
+    if inToken { tokens.append(current) }
+    return tokens
   }
 
   // MARK: - Context Tier Preferences
