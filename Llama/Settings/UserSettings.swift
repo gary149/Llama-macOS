@@ -228,21 +228,42 @@ enum UserSettings {
 
   // MARK: - Extra Server Arguments
 
-  /// Extra `llama serve` CLI arguments -- an unadvertised escape hatch for
-  /// server flags the app doesn't expose (e.g. a CORS proxy flag, `--api-key`,
-  /// KV-cache quantization). Set via defaults; there's deliberately no UI yet:
+  /// Extra `llama serve` CLI arguments, as the raw string the user typed --
+  /// an escape hatch for server flags the app doesn't expose (e.g. a CORS
+  /// proxy flag, `--api-key`, KV-cache quantization). Editable from Settings
+  /// ("Custom flags") or via defaults:
   ///   `defaults write app.llama.Llama extraServerArgs -string "--api-key secret"`
   ///   `defaults delete app.llama.Llama extraServerArgs` → none
-  /// Tokenized by splitting on whitespace, so `--flag value` works naturally;
-  /// no shell is involved in launching the server, so there's no quoting layer
-  /// -- each token is passed verbatim as its own argv element. Takes effect on
-  /// the next server start (no change notification for external defaults
-  /// writes). Security note: this must never become settable from a deeplink
-  /// or any other externally-triggerable path, or a webpage could inject
-  /// server arguments via the URL scheme.
+  /// The empty string means "none" (the key is removed). The setter posts the
+  /// settings-change notification so the server restarts with the new flags
+  /// immediately; external defaults writes take effect on the next start.
+  /// Security note: this must never become settable from a deeplink or any
+  /// other externally-triggerable path, or a webpage could inject server
+  /// arguments via the URL scheme.
+  static var extraServerArgs: String {
+    get {
+      defaults.string(forKey: Keys.extraServerArgs) ?? ""
+    }
+    set {
+      let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard trimmed != extraServerArgs else { return }
+      if trimmed.isEmpty {
+        defaults.removeObject(forKey: Keys.extraServerArgs)
+      } else {
+        defaults.set(trimmed, forKey: Keys.extraServerArgs)
+      }
+      NotificationCenter.default.post(name: .LBUserSettingsDidChange, object: nil)
+    }
+  }
+
+  /// `extraServerArgs` tokenized by splitting on whitespace, so
+  /// `--flag value` works naturally. Deliberately nothing more: no shell is
+  /// involved in launching the server, so there's no quoting or escaping
+  /// layer -- every non-whitespace run is passed verbatim as its own argv
+  /// element, which means values can't contain spaces. 100% predictable, and
+  /// identical to how the pre-UI defaults escape hatch always behaved.
   static var extraServerArgList: [String] {
-    guard let raw = defaults.string(forKey: Keys.extraServerArgs) else { return [] }
-    return raw.split(whereSeparator: \.isWhitespace).map(String.init)
+    extraServerArgs.split(whereSeparator: \.isWhitespace).map(String.init)
   }
 
   // MARK: - Context Tier Preferences
