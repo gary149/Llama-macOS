@@ -72,6 +72,17 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     // cache below (ModelManager, the server, the menu).
     RenameMigration.runIfNeeded()
 
+    // Disable smart punctuation app-wide, before any text view exists: every
+    // text input in this app is technical (server flags, tokens), where
+    // substituting a typed `--` with an em dash or straight quotes with curly
+    // ones silently corrupts the value. NSTextView (SwiftUI's TextEditor
+    // included) reads these keys at creation, and the app domain overrides
+    // the user's system-wide "smart quotes and dashes" setting. `set` rather
+    // than `register`: the registration domain sits *below* the global domain
+    // in the defaults search order, so registering wouldn't override it.
+    UserDefaults.standard.set(false, forKey: "NSAutomaticDashSubstitutionEnabled")
+    UserDefaults.standard.set(false, forKey: "NSAutomaticQuoteSubstitutionEnabled")
+
     // Enable visual debugging if LB_DEBUG_UI is set
     NSView.swizzleDebugBehavior()
 
