@@ -125,6 +125,8 @@ struct SettingsView: View {
   // Effective server port; re-read after the edit sheet saves so the row updates.
   @State private var serverPort = LlamaServer.port
   @State private var showingServerPortSheet = false
+  @State private var extraArgs = UserSettings.extraServerArgs
+  @State private var showingExtraArgsSheet = false
   // Whether the (informational) server-command section is expanded. Collapsed
   // by default -- it's an advanced, read-only reference, so it shouldn't
   // inflate the window height until a user opens it.
@@ -363,6 +365,53 @@ struct SettingsView: View {
         }
       }
 
+      // Custom server flags section -- free-form `llama serve` arguments
+      // appended after the app's own, so they can override app-managed flags
+      // where the server honors the later occurrence. The escape hatch for
+      // everything the app doesn't (and shouldn't) grow a dedicated control
+      // for. Placed right above the command preview, which renders these on
+      // their own "# custom arguments" line.
+      Section {
+        SettingRow(
+          title: "Custom flags",
+          description: "Extra llama serve arguments, appended to the server command."
+        ) {
+          HStack(spacing: 6) {
+            // Only offer a reset when custom flags are set.
+            if !extraArgs.isEmpty {
+              RestoreDefaultButton {
+                // The setter posts the change notification, restarting the
+                // server without the flags.
+                UserSettings.extraServerArgs = ""
+                extraArgs = ""
+              }
+            }
+
+            Button {
+              showingExtraArgsSheet = true
+            } label: {
+              if extraArgs.isEmpty {
+                Text("Set")
+              } else {
+                Text(truncatedArgs(extraArgs))
+                  .font(.system(size: 11, design: .monospaced))
+              }
+            }
+            .controlSize(.small)
+          }
+          .font(.callout)
+        }
+      }
+      .sheet(isPresented: $showingExtraArgsSheet) {
+        ExtraArgsSheet(currentArgs: extraArgs) { newArgs in
+          // The setter trims, posts the change notification (restarting the
+          // server with the new flags), and normalizes empty to "none";
+          // re-read so the row shows the stored form.
+          UserSettings.extraServerArgs = newArgs
+          extraArgs = UserSettings.extraServerArgs
+        }
+      }
+
       // Server command section -- exposes the actual `llama serve` invocation
       // behind the GUI. It's read-only, but reflects the settings above: change
       // the port, idle timeout, or model directory and the command updates.
@@ -438,7 +487,7 @@ struct SettingsView: View {
   /// changes -- the actual spec is sourced from `LlamaServer` so it stays in
   /// lockstep with what `start()` runs.
   private var serverCommand: String {
-    _ = (serverPort, sleepIdleTime, hfCacheDir, agentMode)  // establish SwiftUI dependencies
+    _ = (serverPort, sleepIdleTime, hfCacheDir, agentMode, extraArgs)  // establish SwiftUI dependencies
     return LlamaServer.buildLaunchSpec()?.displayCommand ?? "llama not installed"
   }
 
@@ -613,6 +662,15 @@ struct SettingsView: View {
     return "\(token.prefix(3))...\(token.suffix(4))"
   }
 
+  /// Custom flags for the row's button label: end-truncated to `maxLen` so a
+  /// long flag string can't stretch the layout. The head carries the most
+  /// meaning (the first flag names what's customized); the full string is
+  /// always visible in the edit sheet and the command preview below.
+  private func truncatedArgs(_ args: String, maxLen: Int = 30) -> String {
+    guard args.count > maxLen else { return args }
+    return "\(args.prefix(maxLen - 1))…"
+  }
+
   /// Abbreviates a path for display: replaces the home directory with `~`,
   /// then middle-truncates to `maxLen` characters so a long path can't stretch
   /// the layout. Capping the string (rather than the view's width) lets the
@@ -761,6 +819,77 @@ struct HFTokenSheet: View {
     .frame(width: 400)
     .onAppear {
       tokenText = currentToken
+    }
+  }
+}
+
+/// Sheet for editing the custom `llama serve` flags. `onSave` receives the
+/// raw string; an empty (or all-whitespace) string means "none". No
+/// validation beyond that -- flags are passed to the server verbatim, and a
+/// bad one surfaces as a launch failure like any other server error.
+struct ExtraArgsSheet: View {
+  let currentArgs: String
+  let onSave: (String) -> Void
+
+  @Environment(\.dismiss) private var dismiss
+  @State private var argsText: String = ""
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 16) {
+      VStack(alignment: .leading, spacing: 4) {
+        Text("Custom Flags")
+          .font(.headline)
+
+        Text("Space-separated llama serve arguments; quotes group values with spaces. Appended after the app's own flags, so they can override them.")
+          .font(.caption)
+          .foregroundStyle(.secondary)
+          .fixedSize(horizontal: false, vertical: true)
+      }
+
+      TextEditor(text: $argsText)
+        .font(.system(size: 11, design: .monospaced))
+        .frame(height: 50)
+        .scrollContentBackground(.hidden)
+        .padding(.vertical, 4)
+        .background(Color(nsColor: .textBackgroundColor))
+        .clipShape(RoundedRectangle(cornerRadius: 6))
+        .overlay(
+          RoundedRectangle(cornerRadius: 6)
+            .stroke(Color(nsColor: .separatorColor), lineWidth: 1)
+        )
+        // An example beats prose for teaching the format: shown only while
+        // the editor is empty, like a text field's placeholder (TextEditor
+        // has no native placeholder support).
+        .overlay(alignment: .topLeading) {
+          if argsText.isEmpty {
+            Text("--api-key secret --ctx-size 16384")
+              .font(.system(size: 11, design: .monospaced))
+              .foregroundStyle(.tertiary)
+              .padding(.top, 4)
+              .padding(.leading, 5)
+              .allowsHitTesting(false)
+          }
+        }
+
+      HStack {
+        Spacer()
+
+        Button("Cancel") {
+          dismiss()
+        }
+        .keyboardShortcut(.cancelAction)
+
+        Button("Save") {
+          onSave(argsText)
+          dismiss()
+        }
+        .keyboardShortcut(.defaultAction)
+      }
+    }
+    .padding(20)
+    .frame(width: 400)
+    .onAppear {
+      argsText = currentArgs
     }
   }
 }
